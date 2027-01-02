@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2194
+# The check above is disable due to many false postivies in my VsCode.
 # Skyrim Modding Toolkit Scripts for Linux
 # More info on GitHub page: "Future Link"
 
@@ -18,10 +20,11 @@ TOOL_BODYSLIDE=yes
 TOOL_RESAVER=yes
 TOOL_NIFSKOPE=yes
 TOOL_PANDORA=yes
+TOOL_CATHEDRAL=yes
 BACKUP_MODS=yes
 
 PATH_SETTINGS=(SKYRIM_DIR FLUORINE_DIR INSTANCE_DIR GIT_DIR)
-SETTINGS=("${PATH_SETTINGS[@]}" TOOL_BODYSLIDE TOOL_RESAVER TOOL_NIFSKOPE TOOL_PANDORA BACKUP_MODS)
+SETTINGS=("${PATH_SETTINGS[@]}" TOOL_BODYSLIDE TOOL_RESAVER TOOL_NIFSKOPE TOOL_PANDORA TOOL_CATHEDRAL BACKUP_MODS)
 
 # --- Tool sources ---
 
@@ -29,6 +32,7 @@ BS_REPO_URL='https://github.com/ousnius/BodySlide-and-Outfit-Studio.git'
 RS_REPO_URL='https://github.com/mdfairch/FallrimTools.git'
 NS_REPO_URL='https://github.com/fo76utils/nifskope.git'
 PD_REPO_URL='https://github.com/Monitor221hz/Pandora-Behaviour-Engine-Plus.git'
+CO_REPO_URL='https://github.com/Guekka/cathedral-assets-optimizer.git'
 
 # --- Menus ---
 
@@ -41,16 +45,21 @@ main_menu() {
     while true; do
         clear_screen
         printf '\n==> Skyrim Modding Toolkit Scripts for Linux\n'
-        printf '1. Variables and Paths\n2. Select Tools\n'
-        printf '3. Backup Mods (%s)\n' "$BACKUP_MODS"
-        printf '4. Start\n0. Clean uninstall script\nChoice: '
+        printf '1. Variables and Paths\n'
+		printf '2. Select Native Tools\n'
+		printf '3. prepare dependencies - TESTS\n'
+        printf '4. Backup Mods (%s)\n' "$BACKUP_MODS"
+        printf '5. Start\n'
+        printf '0. Clean uninstall script\n'
+        printf 'Choice: '
         IFS= read -r choice || return 0
 
         case "$choice" in
             1) paths_menu ;;
             2) tools_menu ;;
-            3) toggle_setting BACKUP_MODS ;;
-            4) clear_screen; start_build; pause_screen ;;
+            3) prepare_dependencies ;;
+            4) toggle_setting BACKUP_MODS ;;
+            5) clear_screen; start_build; pause_screen ;;
             0) clean_uninstall ;;
             *) printf 'Invalid choice.\n'; pause_screen ;;
         esac
@@ -90,8 +99,39 @@ paths_menu() {
     done
 }
 
+prepare_dependencies() {
+    local -a dlist=()
+
+    # Merge dependencies from selected tools.
+    case yes in
+        "$TOOL_BODYSLIDE")
+             dlist+=(base-devel git git-lfs cmake ninja pkgconf wxwidgets-gtk3 wxwidgets-common libglvnd glu glew directx-headers bullet openexr imath catch2 libxml2 zlib curl tar);;&
+        "$TOOL_RESAVER")
+            dlist+=(git maven jdk17-openjdk gtk3);;&
+        "$TOOL_NIFSKOPE")
+            dlist+=(base-devel git qt6-base qt6-imageformats qt6-tools libglvnd glu);;&
+        "$TOOL_PANDORA")
+            dlist+=(git dotnet-sdk-10.0);;&
+        "$TOOL_CATHEDRAL")
+            dlist+=(base-devel git cmake ninja pkgconf curl zip unzip tar qt6-base qt6-tools onetbb rust);;
+    esac
+
+    if (( ${#dlist[@]} == 0 )); then
+        printf 'No tools selected.\n'
+        pause_screen
+        return 0
+    fi
+
+    # Sort alphabetically and remove duplicate dependencies.
+    mapfile -t dlist < <(printf '%s\n' "${dlist[@]}" | LC_ALL=C sort -u)
+
+    printf '\n==> Dependencies to Install:\n'
+    printf '%s\n' "${dlist[@]}"
+    sudo pacman -S --needed "${dlist[@]}"
+}
+
 tools_menu() {
-    local choice bs_mark rs_mark ns_mark pd_mark
+    local choice bs_mark rs_mark ns_mark pd_mark co_mark
 
     while true; do
         clear_screen
@@ -99,16 +139,19 @@ tools_menu() {
         rs_mark=' '
         ns_mark=' '
         pd_mark=' '
+        co_mark=' '
         [[ "$TOOL_BODYSLIDE" == yes ]] && bs_mark=x
         [[ "$TOOL_RESAVER" == yes ]] && rs_mark=x
         [[ "$TOOL_NIFSKOPE" == yes ]] && ns_mark=x
         [[ "$TOOL_PANDORA" == yes ]] && pd_mark=x
+        [[ "$TOOL_CATHEDRAL" == yes ]] && co_mark=x
 
         printf '\n==> Select Tools\n'
         printf '1. [%s] BodySlide and Outfit Studio\n' "$bs_mark"
         printf '2. [%s] ReSaver\n' "$rs_mark"
         printf '3. [%s] NifSkope\n' "$ns_mark"
         printf '4. [%s] Pandora Behaviour Engine+\n' "$pd_mark"
+        printf '5. [%s] Cathedral Assets Optimizer\n' "$co_mark"
         printf '0. Back\nChoice: '
         IFS= read -r choice || return 0
 
@@ -117,6 +160,7 @@ tools_menu() {
             2) toggle_setting TOOL_RESAVER ;;
             3) toggle_setting TOOL_NIFSKOPE ;;
             4) toggle_setting TOOL_PANDORA ;;
+            5) toggle_setting TOOL_CATHEDRAL ;;
             0) return ;;
             *) printf 'Invalid choice.\n'; pause_screen ;;
         esac
@@ -130,7 +174,7 @@ start_build() {
     local game_real instance git_root
     local -a repos=()
 
-    if [[ "$TOOL_BODYSLIDE" != yes && "$TOOL_RESAVER" != yes && "$TOOL_NIFSKOPE" != yes && "$TOOL_PANDORA" != yes ]]; then
+    if [[ "$TOOL_BODYSLIDE" != yes && "$TOOL_RESAVER" != yes && "$TOOL_NIFSKOPE" != yes && "$TOOL_PANDORA" != yes && "$TOOL_CATHEDRAL" != yes ]]; then
         printf 'No tools selected.\n'
         return
     fi
@@ -141,18 +185,19 @@ start_build() {
     fi
 
     printf '\n==> Build plan\n'
-    if [[ "$TOOL_BODYSLIDE" == yes ]]; then
-        printf 'Tool: BodySlide and Outfit Studio\n'
-    fi
-    if [[ "$TOOL_RESAVER" == yes ]]; then
-        printf 'Tool: ReSaver\n'
-    fi
-    if [[ "$TOOL_NIFSKOPE" == yes ]]; then
-        printf 'Tool: NifSkope\n'
-    fi
-    if [[ "$TOOL_PANDORA" == yes ]]; then
-        printf 'Tool: Pandora Behaviour Engine+\n'
-    fi
+
+    case yes in
+        "$TOOL_BODYSLIDE")
+             printf 'Tool: BodySlide and Outfit Studio\n';;&
+        "$TOOL_RESAVER")
+            printf 'Tool: ReSaver\n';;&
+        "$TOOL_NIFSKOPE")
+            printf 'Tool: NifSkope\n';;&
+        "$TOOL_PANDORA")
+            printf 'Tool: Pandora Behaviour Engine+\n';;&
+        "$TOOL_CATHEDRAL")
+            printf 'Tool: Cathedral Assets Optimizer\n';;
+    esac
     printf 'Backup Mods: %s\n' "$BACKUP_MODS"
     printf 'Git: %s\nMods: %s\n' "$GIT_DIR" "${INSTANCE_DIR%/}/mods"
 
@@ -161,18 +206,18 @@ start_build() {
     if [[ "$BACKUP_MODS" == no ]]; then
         printf '\nWARNING: Backup Mods is disabled.\n'
         printf 'The following mods will be deleted if they exist, without a backup:\n'
-        if [[ "$TOOL_BODYSLIDE" == yes ]]; then
-            printf ' - BodySlide and Outfit Studio - Linux\n'
-        fi
-        if [[ "$TOOL_RESAVER" == yes ]]; then
-            printf ' - ReSaver - Linux\n'
-        fi
-        if [[ "$TOOL_NIFSKOPE" == yes ]]; then
-            printf ' - NifSkope - Linux\n'
-        fi
-        if [[ "$TOOL_PANDORA" == yes ]]; then
-            printf ' - Pandora Behaviour Engine+ - Linux\n'
-        fi
+        case yes in
+            "$TOOL_BODYSLIDE")
+                printf ' - BodySlide and Outfit Studio - Linux\n';;&
+            "$TOOL_RESAVER")
+                printf ' - ReSaver - Linux\n';;&
+            "$TOOL_NIFSKOPE")
+                printf ' - NifSkope - Linux\n';;&
+            "$TOOL_PANDORA")
+                printf ' - Pandora Behaviour Engine+ - Linux\n';;&
+            "$TOOL_CATHEDRAL")
+                printf ' - Cathedral Assets Optmizer - Linux\n';;
+        esac
     else
         printf '\nExisting installed mods are backed up before replacement.\n'
     fi
@@ -183,48 +228,48 @@ start_build() {
 
     prepare_paths game_real instance git_root
 
-    if [[ "$TOOL_BODYSLIDE" == yes ]]; then
-        repos+=("$git_root/BodySlide-and-Outfit-Studio")
-    fi
-
-    if [[ "$TOOL_RESAVER" == yes ]]; then
-        repos+=("$git_root/FallrimTools")
-    fi
-    if [[ "$TOOL_NIFSKOPE" == yes ]]; then
-        repos+=("$git_root/nifskope")
-    fi
-    if [[ "$TOOL_PANDORA" == yes ]]; then
-        repos+=("$git_root/Pandora-Behaviour-Engine-Plus")
-    fi
+    case yes in
+        "$TOOL_BODYSLIDE")
+            repos+=("$git_root/BodySlide-and-Outfit-Studio");;&
+        "$TOOL_RESAVER")
+            repos+=("$git_root/FallrimTools");;&
+        "$TOOL_NIFSKOPE")
+            repos+=("$git_root/nifskope");;&
+        "$TOOL_PANDORA")
+            repos+=("$git_root/Pandora-Behaviour-Engine-Plus");;&
+        "$TOOL_CATHEDRAL")
+            repos+=("$git_root/cathedral-assets-optimizer");;
+    esac
 
     if ! resolve_source_conflicts "$git_root" "$instance" "$game_real" "${repos[@]}"; then
         printf 'Build cancelled.\n'
         return 0
     fi
 
-    if [[ "$TOOL_BODYSLIDE" == yes ]]; then
-        step 'BodySlide and Outfit Studio'
-        build_bodyslide "$git_root" "$instance" "$game_real" "$SKYRIM_DIR"
-        remove_source "$git_root/BodySlide-and-Outfit-Studio" "$BS_REPO_URL" "$git_root" "$instance" "$game_real"
-    fi
+    prepare_dependencies
 
-    if [[ "$TOOL_RESAVER" == yes ]]; then
-        step 'ReSaver'
-        build_resaver "$git_root" "$instance" "$game_real"
-        remove_source "$git_root/FallrimTools" "$RS_REPO_URL" "$git_root" "$instance" "$game_real"
-    fi
-
-    if [[ "$TOOL_NIFSKOPE" == yes ]]; then
-        step 'NifSkope'
-        build_nifskope "$git_root" "$instance" "$game_real" "$SKYRIM_DIR"
-        remove_source "$git_root/nifskope" "$NS_REPO_URL" "$git_root" "$instance" "$game_real"
-    fi
-
-    if [[ "$TOOL_PANDORA" == yes ]]; then
-        step 'Pandora Behaviour Engine+'
-        build_pandora "$git_root" "$instance" "$game_real"
-        remove_source "$git_root/Pandora-Behaviour-Engine-Plus" "$PD_REPO_URL" "$git_root" "$instance" "$game_real"
-    fi
+    case yes in
+        "$TOOL_BODYSLIDE")
+            step 'BodySlide and Outfit Studio'
+            build_bodyslide "$git_root" "$instance" "$game_real" "$SKYRIM_DIR"
+            remove_source "$git_root/BodySlide-and-Outfit-Studio" "$BS_REPO_URL" "$git_root" "$instance" "$game_real";;&
+        "$TOOL_RESAVER")
+            step 'ReSaver'
+            build_resaver "$git_root" "$instance" "$game_real"
+            remove_source "$git_root/FallrimTools" "$RS_REPO_URL" "$git_root" "$instance" "$game_real";;&
+        "$TOOL_NIFSKOPE")
+            step 'NifSkope'
+            build_nifskope "$git_root" "$instance" "$game_real" "$SKYRIM_DIR"
+            remove_source "$git_root/nifskope" "$NS_REPO_URL" "$git_root" "$instance" "$game_real";;&
+        "$TOOL_PANDORA")
+            step 'Pandora Behaviour Engine+'
+            build_pandora "$git_root" "$instance" "$game_real"
+            remove_source "$git_root/Pandora-Behaviour-Engine-Plus" "$PD_REPO_URL" "$git_root" "$instance" "$game_real";;&
+        "$TOOL_CATHEDRAL")
+            step 'Cathedral Assets Optimizer'
+            build_cathedral "$git_root" "$instance" "$game_real"
+            remove_source "$git_root/cathedral-assets-optimizer" "$CO_REPO_URL" "$git_root" "$instance" "$game_real"
+    esac
 
     printf '\nAll selected tools are ready.\n'
     printf 'No files were installed in the real Skyrim Data directory.\n'
@@ -309,7 +354,7 @@ load_settings() {
         done
     done < "$CONFIG_DIR/settings.conf"
 
-    for key in TOOL_BODYSLIDE TOOL_RESAVER TOOL_NIFSKOPE TOOL_PANDORA; do
+    for key in TOOL_BODYSLIDE TOOL_RESAVER TOOL_NIFSKOPE TOOL_PANDORA TOOL_CATHEDRAL; do
         [[ "${!key}" == yes || "${!key}" == no ]] || printf -v "$key" '%s' no
     done
     [[ "$BACKUP_MODS" == yes || "$BACKUP_MODS" == no ]] || BACKUP_MODS=yes
@@ -333,8 +378,7 @@ save_settings() {
 }
 
 edit_path() {
-    local key=$1
-    local label=$2
+    local key=$1 label=$2
     local value
 
     printf 'Enter %s (blank keeps current, clear removes it): ' "$label"
@@ -375,9 +419,7 @@ toggle_setting() {
 
 prepare_paths() {
     # Return the validated paths to the caller.
-    local -n game_real_out=$1
-    local -n instance_out=$2
-    local -n git_root_out=$3
+    local -n game_real_out=$1 instance_out=$2 git_root_out=$3
     local mods p
 
     check_required_paths || die 'Complete Variables and Paths before building.'
@@ -424,8 +466,7 @@ check_required_paths() {
 
 # Never write build files into the real game directory.
 safe_write_path() {
-    local path=$1
-    local game_real=$2
+    local path=$1 game_real=$2
     local resolved
 
     [[ "$path" == /* ]] || die "Not an absolute path: $path"
@@ -439,9 +480,7 @@ safe_write_path() {
 
 # Ask about every conflicting source before moving or removing any of them.
 resolve_source_conflicts() {
-    local git_root=$1
-    local instance=$2
-    local game_real=$3
+    local git_root=$1 instance=$2 game_real=$3
     shift 3
 
     local repo choice backup i
@@ -503,11 +542,7 @@ resolve_source_conflicts() {
 }
 
 clone_source() {
-    local repo=$1
-    local url=$2
-    local git_root=$3
-    local instance=$4
-    local game_real=$5
+    local repo=$1 url=$2 git_root=$3 instance=$4 game_real=$5
     shift 5
 
     check_source_path "$repo" "$git_root" "$instance" "$game_real"
@@ -516,11 +551,7 @@ clone_source() {
 }
 
 remove_source() {
-    local repo=$1
-    local url=$2
-    local git_root=$3
-    local instance=$4
-    local game_real=$5
+    local repo=$1 url=$2 git_root=$3 instance=$4 game_real=$5
     local origin
 
     check_source_path "$repo" "$git_root" "$instance" "$game_real"
@@ -534,12 +565,7 @@ remove_source() {
 
 # Replace existing mods according to the backup setting.
 publish_directory() {
-    local staging=$1
-    local target=$2
-    local git_root=$3
-    local mods=$4
-    local game_real=$5
-    local backup_mods=$6
+    local staging=$1 target=$2 git_root=$3 mods=$4 game_real=$5 backup_mods=$6
     local backup=""
 
     safe_write_path "$staging" "$game_real"
@@ -573,10 +599,7 @@ publish_directory() {
 }
 
 check_source_path() {
-    local repo=$1
-    local git_root=$2
-    local instance=$3
-    local game_real=$4
+    local repo=$1 git_root=$2 instance=$3 game_real=$4
     local mods="$instance/mods"
     local protected
 
@@ -596,10 +619,7 @@ check_source_path() {
 # https://github.com/ousnius/BodySlide-and-Outfit-Studio/wiki/Building-on-Linux
 # https://github.com/ousnius/BodySlide-and-Outfit-Studio/wiki/Installation-on-Linux
 build_bodyslide() {
-    local git_root=$1
-    local instance=$2
-    local game_real=$3
-    local skyrim_dir=$4
+    local git_root=$1 instance=$2 game_real=$3 skyrim_dir=$4
     local mods="$instance/mods"
 
     local REPO="$git_root/BodySlide-and-Outfit-Studio"
@@ -620,13 +640,7 @@ build_bodyslide() {
     mkdir -p -- "$LOG_ROOT"
     LOG_ROOT=$(mktemp -d "$LOG_ROOT/run.XXXXXX")
 
-    step '1/8 - Arch Linux dependencies'
-    sudo pacman -S --needed base-devel git git-lfs cmake ninja pkgconf \
-        wxwidgets-gtk3 wxwidgets-common libglvnd glu glew directx-headers \
-        bullet openexr imath catch2 libxml2 zlib curl tar
-    wx-config --version
-
-    step '2/8 - Official source, submodules and Git LFS'
+    step '1/7 - Official source, submodules and Git LFS'
     git lfs install
     clone_source "$REPO" "$BS_REPO_URL" "$git_root" "$instance" "$game_real" --recursive
     git -C "$REPO" submodule update --init --recursive
@@ -639,7 +653,7 @@ build_bodyslide() {
     [[ -z "$(find "$BUILD" -mindepth 1 -maxdepth 1 -print -quit)" ]] ||
         die "Build directory is not empty: $BUILD"
 
-    step '3/8 - Outfit Studio FBX SDK'
+    step '2/7 - Outfit Studio FBX SDK'
     local SDK_ROOT="$REPO/dependencies/fbxsdk"
     local SDK_URL='https://damassets.autodesk.net/content/dam/autodesk/www/files/fbx202037_fbxsdk_gcc_linux.tar.gz'
     local SDK_ARCHIVE="$REPO/fbx202037_fbxsdk_gcc_linux.tar.gz"
@@ -678,7 +692,7 @@ build_bodyslide() {
     [[ -n "$FBX_RELEASE" && -n "$FBX_DEBUG" ]] || die 'Static FBX release/debug libraries not found.'
     printf 'FBX release: %s\nFBX debug: %s\n' "$FBX_RELEASE" "$FBX_DEBUG"
 
-    step '4/8 - Local fixes and CMake configuration'
+    step '3/7 - Local fixes and CMake configuration'
     patch_bodyslide "$SDK_ROOT" "$REPO" "$game_real"
     cmake -S "$REPO" -B "$BUILD" -G Ninja \
         -DCMAKE_BUILD_TYPE=RelWithDebInfo \
@@ -704,15 +718,15 @@ build_bodyslide() {
             die "$label not found in the OutfitStudio link commands. See $LOG_ROOT."
     done
 
-    step "5/8 - Native build ($JOBS parallel jobs)"
+    step "4/7 - Native build ($JOBS parallel jobs)"
     cmake --build "$BUILD" --target BodySlide OutfitStudio BSOSTests \
         --parallel "$JOBS" 2>&1 | tee "$LOG_ROOT/build.log"
 
-    step '6/8 - Official tests'
+    step '5/7 - Official tests'
     ctest --test-dir "$BUILD" --output-on-failure --no-tests=error \
         2>&1 | tee "$LOG_ROOT/tests.log"
 
-    step '7/8 - Create the Fluorine mod package'
+    step '6/7 - Create the Fluorine mod package'
     STAGING=$(mktemp -d "$REPO/.native-package.XXXXXX")
     BS="$STAGING/CalienteTools/BodySlide"
     mkdir -p -- "$BS"
@@ -751,7 +765,7 @@ build_bodyslide() {
     [[ ! -e "$PACKAGE" && ! -L "$PACKAGE" ]] || die "Package directory already exists: $PACKAGE"
     mv -T -- "$STAGING" "$PACKAGE"
 
-    step '8/8 - Install the package into Fluorine'
+    step '7/7 - Install the package into Fluorine'
     install_stage=$(mktemp -d "$mods/.native-install.XXXXXX")
     cp -a -- "$PACKAGE/." "$install_stage/"
     publish_directory "$install_stage" "$DEST" "$git_root" "$mods" "$game_real" "$BACKUP_MODS"
@@ -764,9 +778,7 @@ build_bodyslide() {
 }
 
 patch_bodyslide() {
-    local sdk=$1
-    local repo=$2
-    local game_real=$3
+    local sdk=$1 repo=$2 game_real=$3
     local header="$sdk/include/fbxsdk/core/base/fbxredblacktree.h"
     local app="$repo/src/ui/AppSetup.cpp"
     local body p
@@ -820,9 +832,7 @@ void InitLanguage(wxLocale*& locale) {\
 # --- ReSaver ---
 
 build_resaver() {
-    local git_root=$1
-    local instance=$2
-    local game_real=$3
+    local git_root=$1 instance=$2 game_real=$3
     local mods="$instance/mods"
 
     local repo="$git_root/FallrimTools"
@@ -839,23 +849,15 @@ build_resaver() {
     mkdir -p -- "$log_root"
     log_root=$(mktemp -d "$log_root/run.XXXXXX")
 
-    step '1/5 - Official ReSaver source'
-    if ! command -v git >/dev/null; then
-        sudo pacman -S --needed git
-    fi
+    step '1/4 - Official ReSaver source'
     clone_source "$repo" "$RS_REPO_URL" "$git_root" "$instance" "$game_real"
     commit=$(git -C "$repo" rev-parse HEAD)
     printf 'Source revision: %s\n' "$commit"
 
-    step '2/5 - Arch Linux dependencies'
-    sudo pacman -S --needed git maven jdk17-openjdk gtk3
-    [[ -x "$java_home/bin/java" ]] || die "Java 17 not found in $java_home"
-    "$java_home/bin/java" -version
-
-    step '3/5 - Fix case-sensitive Skyrim paths'
+    step '2/4 - Fix case-sensitive Skyrim paths'
     patch_resaver "$repo" "$game_real"
 
-    step '4/5 - Compile ReSaver with Java 17'
+    step '3/4 - Compile ReSaver with Java 17'
     # The upstream tests require save files that are not included in the clone.
     # Copy only runtime libraries, not JUnit and other test dependencies.
     safe_write_path "$repo/target" "$game_real"
@@ -863,7 +865,7 @@ build_resaver() {
         mvn -f "$repo/pom.xml" clean package -DskipTests -DincludeScope=runtime \
         2>&1 | tee "$log_root/build.log"
 
-    step '5/5 - Install ReSaver into Fluorine'
+    step '4/4 - Install ReSaver into Fluorine'
     [[ -s "$repo/target/ReSaver.jar" && -d "$repo/target/lib" ]] ||
         die "ReSaver build output is incomplete. See $log_root."
     [[ -n "$(find "$repo/target/lib" -maxdepth 1 -type f -name '*.jar' -print -quit)" ]] ||
@@ -893,8 +895,7 @@ build_resaver() {
 }
 
 patch_resaver() {
-    local repo=$1
-    local game_real=$2
+    local repo=$1 game_real=$2
     local file
 
     # Linux file names are case-sensitive.
@@ -919,10 +920,7 @@ patch_resaver() {
 # --- NifSkope ---
 
 build_nifskope() {
-    local git_root=$1
-    local instance=$2
-    local game_real=$3
-    local skyrim_dir=$4
+    local git_root=$1 instance=$2 game_real=$3 skyrim_dir=$4
     local mods="$instance/mods"
 
     local repo="$git_root/nifskope"
@@ -938,20 +936,17 @@ build_nifskope() {
     mkdir -p -- "$log_root"
     log_root=$(mktemp -d "$log_root/run.XXXXXX")
 
-    step '1/4 - Arch Linux dependencies'
-    sudo pacman -S --needed base-devel git qt6-base qt6-imageformats qt6-tools libglvnd glu
-
-    step '2/4 - NifSkope source and submodules'
+    step '1/3 - NifSkope source and submodules'
     clone_source "$repo" "$NS_REPO_URL" "$git_root" "$instance" "$game_real" --recursive
     commit=$(git -C "$repo" rev-parse HEAD)
     printf 'Source revision: %s\n' "$commit"
 
-    step "3/4 - Native build ($JOBS parallel jobs)"
+    step "2/3 - Native build ($JOBS parallel jobs)"
     (cd "$repo" && /usr/lib/qt6/bin/qmake6 NifSkope.pro) \
         2>&1 | tee "$log_root/configure.log"
     make -C "$repo" -j"$JOBS" 2>&1 | tee "$log_root/build.log"
 
-    step '4/4 - Install NifSkope into Fluorine'
+    step '3/3 - Install NifSkope into Fluorine'
     [[ -x "$repo/release/NifSkope" && -s "$repo/release/nif.xml" && -s "$repo/release/kfm.xml" && -d "$repo/release/shaders" ]] ||
         die "NifSkope build output is incomplete. See $log_root."
 
@@ -972,8 +967,7 @@ build_nifskope() {
 }
 
 patch_nifskope_config() {
-    local skyrim_dir=$1
-    local game_real=$2
+    local skyrim_dir=$1 game_real=$2
     local config="${XDG_CONFIG_HOME:-$HOME/.config}/NifTools/NifSkope 2.0.conf"
     local fixed_path key raw map entries="" variant replacement status
     local count offset i key_size type_offset path_size end found=no
@@ -1070,9 +1064,7 @@ convert_nifskope_path() {
 # --- Pandora Behaviour Engine+ ---
 
 build_pandora() {
-    local git_root=$1
-    local instance=$2
-    local game_real=$3
+    local git_root=$1 instance=$2 game_real=$3
     local mods="$instance/mods"
 
     local repo="$git_root/Pandora-Behaviour-Engine-Plus"
@@ -1088,22 +1080,15 @@ build_pandora() {
     mkdir -p -- "$log_root"
     log_root=$(mktemp -d "$log_root/run.XXXXXX")
 
-    step '1/5 - Pandora source and submodules'
-    if ! command -v git >/dev/null; then
-        sudo pacman -S --needed git
-    fi
+    step '1/4 - Pandora source and submodules'
     clone_source "$repo" "$PD_REPO_URL" "$git_root" "$instance" "$game_real" --recurse-submodules
     commit=$(git -C "$repo" rev-parse HEAD)
     printf 'Source revision: %s\n' "$commit"
 
-    step '2/5 - Arch Linux dependencies'
-    sudo pacman -S --needed dotnet-sdk-10.0
-    dotnet --list-sdks
-
-    step '3/5 - Fix Linux game detection and file paths'
+    step '2/4 - Fix Linux game detection and file paths'
     patch_pandora "$repo" "$game_real"
 
-    step '4/5 - Native build with .NET 10'
+    step '3/4 - Native build with .NET 10'
     (cd "$repo" && dotnet publish './Pandora.Engine/Pandora.Engine.csproj' \
         -c Release \
         -r linux-x64 \
@@ -1111,7 +1096,7 @@ build_pandora() {
         -p:PublishSingleFile=false \
         -o ./build-linux) 2>&1 | tee "$log_root/build.log"
 
-    step '5/5 - Install Pandora into Fluorine'
+    step '4/4 - Install Pandora into Fluorine'
     [[ -x "$repo/build-linux/Pandora Behaviour Engine+" &&
        -s "$repo/build-linux/Pandora Behaviour Engine+.dll" &&
        -s "$repo/build-linux/Pandora Behaviour Engine+.runtimeconfig.json" &&
@@ -1130,8 +1115,7 @@ build_pandora() {
 }
 
 patch_pandora() {
-    local repo=$1
-    local game_real=$2
+    local repo=$1 game_real=$2
     local file block
     local services="$repo/Pandora.Engine/Platform/Services.cs"
     local manager="$repo/Pandora.Skyrim/Projects/ProjectManager.cs"
@@ -1199,6 +1183,90 @@ patch_pandora() {
     [[ $(grep -cF ".Replace('\\\\', Path.DirectorySeparatorChar)" "$project" || true) == 3 ]] ||
         die "Could not patch all three HKX paths in $project"
     printf 'Patched: Project.cs\n'
+}
+
+# --- Cathedral Assets Optimizer ---
+
+build_cathedral() {
+    local git_root=$1 instance=$2 game_real=$3
+    local mods="$instance/mods"
+
+    local repo="$git_root/cathedral-assets-optimizer"
+    local dest="$mods/Cathedral Assets Optimizer - Linux"
+    local log_root="$git_root/native-builder-logs/Cathedral Assets Optimizer"
+    local vcpkg_root="$repo/vcpkg"
+    local build_dir="$repo/build/ninja-linux-prebuilt-qt"
+    local stage commit path
+
+    check_source_path "$repo" "$git_root" "$instance" "$game_real"
+    for path in "$dest" "$log_root"; do
+        safe_write_path "$path" "$game_real"
+    done
+
+    mkdir -p -- "$log_root"
+    log_root=$(mktemp -d "$log_root/run.XXXXXX")
+
+    step '1/5 - Cathedral Assets Optimizer source'
+    clone_source "$repo" "$CO_REPO_URL" "$git_root" "$instance" "$game_real" --recursive
+
+    # Use the tested source revision.
+    git -C "$repo" switch --detach 3406f8e
+    commit=$(git -C "$repo" rev-parse HEAD)
+    printf 'Source revision: %s\n' "$commit"
+
+    step '2/5 - Prepare vcpkg'
+    git clone https://github.com/microsoft/vcpkg.git "$vcpkg_root"
+
+    (cd "$vcpkg_root" && ./bootstrap-vcpkg.sh -disableMetrics) \
+        2>&1 | tee "$log_root/vcpkg.log"
+
+    step '3/5 - Apply Linux compatibility fixes and configure'
+    patch_cathedral "$repo" "$vcpkg_root" \
+        2>&1 | tee "$log_root/configure.log"
+
+    step "4/5 - Native build ($JOBS parallel jobs)"
+    cmake --build "$build_dir" --parallel "$JOBS" \
+        2>&1 | tee "$log_root/build.log"
+
+    step '5/5 - Install Cathedral Assets Optimizer into Fluorine'
+    [[ -x "$build_dir/src/Cathedral_Assets_Optimizer" ]] ||
+        die "Cathedral Assets Optimizer build output is incomplete. See $log_root."
+
+    LC_ALL=C ldd "$build_dir/src/Cathedral_Assets_Optimizer" | tee "$log_root/ldd.log"
+
+    if grep -q 'not found' "$log_root/ldd.log"; then
+        die 'Missing shared library in Cathedral Assets Optimizer; package not installed.'
+    fi
+
+    stage=$(mktemp -d "$mods/.native-install.XXXXXX")
+
+    install -m 755 "$build_dir/src/Cathedral_Assets_Optimizer" "$stage/"
+
+    publish_directory "$stage" "$dest" "$git_root" "$mods" "$game_real" "$BACKUP_MODS"
+
+    clear_screen
+    printf '\nBUILD COMPLETE.\n'
+    printf 'Source: %s\nMod:    %s\nLogs:   %s\n' "$repo" "$dest" "$log_root"
+}
+
+patch_cathedral() {
+    local repo=$1 vcpkg_root=$2
+
+    # Load TBB before Qt to prevent the emit macro conflict.
+    # Link TBB and disable debugging and sanitizer flags.
+    (
+        cd "$repo"
+
+        export VCPKG_ROOT="$vcpkg_root"
+        export Qt6_DIR=/usr/lib/cmake/Qt6
+
+        cmake --preset ninja-linux-prebuilt-qt \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF \
+            -DCMAKE_CXX_FLAGS="-include oneapi/tbb/profiling.h" \
+            -DCMAKE_EXE_LINKER_FLAGS="" \
+            -DCMAKE_CXX_STANDARD_LIBRARIES="-ltbb"
+    )
 }
 
 # --- Common helpers ---
